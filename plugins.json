@@ -1,0 +1,24 @@
+[
+    {
+        "iconUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Korduene_Logo.png",
+        "fileHash": "sha256-6c586e30be819e31fdf3ca39742fbf80c6f4e1b498ea003d3114f46ede628844",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/yasuhiro3295/cloudstreamingyasuhiro",
+        "fileSize": 27791,
+        "status": 1,
+        "language": "ja",
+        "authors": [
+            "Cloudburst",
+            "Luna712"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 8,
+        "internalName": "ExampleProvider",
+        "description": "Lorem ipsum",
+        "url": "https://raw.githubusercontent.com/yasuhiro3295/cloudstreamingyasuhiro/builds/ExampleProvider.cs3",
+        "name": "ExampleProvider"
+    }
+]
