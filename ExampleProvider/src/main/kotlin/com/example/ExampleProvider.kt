@@ -29,9 +29,9 @@ import java.net.URLEncoder
 
 class ExampleProvider : MainAPI() {
     override var mainUrl = "https://streamingcommunityz.place"
-    override var name = "Example provider"
+    override var name = "streaming yasuhiro"
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
-    override var lang = "en"
+    override var lang = "ja"
     override val hasMainPage = true
 
     private val domainPage = "https://telegra.ph/Link-Aggiornato-StreamingCommunity-09-29"
