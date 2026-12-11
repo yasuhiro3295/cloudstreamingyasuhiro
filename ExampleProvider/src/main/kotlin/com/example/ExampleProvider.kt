@@ -5,6 +5,10 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.SubtitleFile
+import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newMovieLoadResponse
 import com.lagradost.cloudstream3.newTvSeriesLoadResponse
@@ -185,6 +189,60 @@ class ExampleProvider : MainAPI() {
                 }
             }
         }
+    }
+
+    override suspend fun loadLinks(
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit,
+    ): Boolean {
+        val entry = runCatching { URI(data) }.getOrNull() ?: return false
+        val titlePath = entry.path?.substringBefore("/season-") ?: return false
+        if (!titlePathPattern.matches(titlePath)) return false
+        val titleId = titlePath.substringAfterLast('/').substringBefore('-')
+        val episodeId = entry.fragment?.removePrefix("episode-")?.toLongOrNull()
+        if (entry.path != titlePath && (episodeId == null || episodeId <= 0)) return false
+
+        refreshDomain()
+        val origin = mainUrl
+        val titleUrl = origin + titlePath
+        val frameUrl = "$origin/it/iframe/$titleId" +
+            if (episodeId == null) "" else "?episode_id=$episodeId"
+        val frame = app.get(frameUrl, referer = titleUrl).document
+        val embed = frame.select("iframe[src]").map { it.absUrl("src") }.firstOrNull { url ->
+            val uri = runCatching { URI(url) }.getOrNull()
+            uri?.scheme == "https" && uri.host == "vixcloud.cc" &&
+                uri.userInfo == null && uri.path.startsWith("/embed/")
+        } ?: return false
+
+        val player = app.get(embed, referer = frameUrl).document
+        val script = player.select("script").map { it.data() }
+            .firstOrNull { "window.masterPlaylist" in it } ?: return false
+        val playlist = script.substringAfter("window.masterPlaylist").substringBefore("window.")
+        val playlistUrl = playerValue(playlist, "url")?.replace("?b:1", "?b=1") ?: return false
+        val parsed = runCatching { URI(playlistUrl) }.getOrNull() ?: return false
+        if (parsed.scheme != "https" || parsed.host.isNullOrBlank() || parsed.userInfo != null ||
+            parsed.fragment != null
+        ) return false
+
+        val params = listOf("token", "expires", "asn").mapNotNull { key ->
+            playerValue(playlist, key)?.takeIf { it.isNotBlank() }?.let { value ->
+                "$key=" + URLEncoder.encode(value, "UTF-8")
+            }
+        }
+        val separator = if (parsed.rawQuery.isNullOrEmpty()) "?" else "&"
+        val stream = if (params.isEmpty()) playlistUrl else playlistUrl + separator + params.joinToString("&")
+        callback(newExtractorLink(name, "VixCloud", stream, ExtractorLinkType.M3U8) {
+            referer = embed
+        })
+        return true
+    }
+
+    private fun playerValue(script: String, key: String): String? {
+        val keyPattern = Regex.escape(key)
+        return Regex("""(?:^|[\s,{])['"]?$keyPattern['"]?\s*:\s*(['"])(.*?)\1""")
+            .find(script)?.groupValues?.get(2)
     }
 
     private suspend fun readPageProps(url: String): JsonNode {
