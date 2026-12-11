@@ -1,0 +1,8 @@
+{
+  "name": "CloudStreaming Yasuhiro",
+  "description": "Repository personale CloudStream",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/yasuhiro3295/cloudstreamingyasuhiro/builds/plugins.json"
+  ]
+}
