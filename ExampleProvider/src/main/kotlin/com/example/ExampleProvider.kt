@@ -3,6 +3,11 @@ package com.example
 import android.os.SystemClock
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.lagradost.cloudstream3.Episode
+import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.newEpisode
+import com.lagradost.cloudstream3.newMovieLoadResponse
+import com.lagradost.cloudstream3.newTvSeriesLoadResponse
 import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.MainPageRequest
@@ -30,6 +35,7 @@ class ExampleProvider : MainAPI() {
     private val catalogMapper = ObjectMapper()
     private val slugPattern = Regex("[a-zA-Z0-9_-]+")
     private val imageNamePattern = Regex("[a-zA-Z0-9_.-]+[.][a-zA-Z0-9]+")
+    private val titlePathPattern = Regex("/it/titles/[0-9]+-[a-zA-Z0-9_-]+")
     private var nextDomainCheck = 0L
 
     @Synchronized
@@ -104,6 +110,88 @@ class ExampleProvider : MainAPI() {
             "tv" -> newTvSeriesSearchResponse(titleName, url) { posterUrl = poster }
             else -> null
         }
+    }
+
+    override suspend fun load(url: String): LoadResponse {
+        val path = URI(url).path
+        if (!titlePathPattern.matches(path)) throw IOException("Indirizzo del titolo non valido")
+        refreshDomain()
+        val titleUrl = mainUrl + path
+        val props = readPageProps(titleUrl)
+        val title = props.path("title")
+        val name = title.path("name").asText()
+        if (name.isBlank()) throw IOException("Scheda del titolo non disponibile")
+        val cdnUrl = props.path("cdn_url").asText().trimEnd('/')
+        return when (title.path("type").asText()) {
+            "movie" -> newMovieLoadResponse(name, titleUrl, TvType.Movie, titleUrl) {
+                setTitleDetails(title, cdnUrl)
+                duration = title.path("runtime").asInt().takeIf { it > 0 }
+            }
+            "tv" -> {
+                val episodes = loadEpisodes(titleUrl, props, title)
+                newTvSeriesLoadResponse(name, titleUrl, TvType.TvSeries, episodes) {
+                    setTitleDetails(title, cdnUrl)
+                }
+            }
+            else -> throw IOException("Tipo di titolo non supportato")
+        }
+    }
+
+    private fun LoadResponse.setTitleDetails(title: JsonNode, cdnUrl: String) {
+        val images = title.path("images")
+        posterUrl = imageUrl(images, cdnUrl, "poster") ?: imageUrl(images, cdnUrl, "cover")
+        backgroundPosterUrl = imageUrl(images, cdnUrl, "background")
+        plot = title.path("plot").asText().takeIf { it.isNotBlank() }
+        year = title.path("release_date").asText().substringBefore('-').toIntOrNull()
+        tags = title.path("genres").mapNotNull { genre ->
+            genre.path("name").asText().takeIf { it.isNotBlank() }
+        }
+    }
+
+    private fun imageUrl(images: JsonNode, cdnUrl: String, type: String): String? {
+        val image = images.firstOrNull { it.path("type").asText() == type }
+        val filename = image?.path("filename")?.asText().orEmpty()
+        return if (cdnUrl.startsWith("https://") && imageNamePattern.matches(filename)) {
+            "$cdnUrl/images/$filename"
+        } else {
+            null
+        }
+    }
+
+    private suspend fun loadEpisodes(titleUrl: String, props: JsonNode, title: JsonNode): List<Episode> {
+        val loadedSeason = props.path("loadedSeason")
+        val cdnUrl = props.path("cdn_url").asText().trimEnd('/')
+        return title.path("seasons").flatMap { season ->
+            val number = season.path("number").asInt(-1)
+            if (number < 0) return@flatMap emptyList()
+            val seasonUrl = "$titleUrl/season-$number"
+            val episodes = if (loadedSeason.path("id").asLong(-1) == season.path("id").asLong(-2) &&
+                loadedSeason.path("episodes").isArray
+            ) {
+                loadedSeason.path("episodes")
+            } else {
+                readPageProps(seasonUrl).path("loadedSeason").path("episodes")
+            }
+            episodes.mapNotNull { entry ->
+                val episodeId = entry.path("id").asLong()
+                if (episodeId <= 0) return@mapNotNull null
+                newEpisode("$seasonUrl#episode-$episodeId") {
+                    this.season = number
+                    episode = entry.path("number").asInt().takeIf { it > 0 }
+                    name = entry.path("name").asText().takeIf { it.isNotBlank() }
+                    description = entry.path("plot").asText().takeIf { it.isNotBlank() }
+                    posterUrl = imageUrl(entry.path("images"), cdnUrl, "cover")
+                    runTime = entry.path("duration").asInt().takeIf { it > 0 }
+                }
+            }
+        }
+    }
+
+    private suspend fun readPageProps(url: String): JsonNode {
+        val document = app.get(url).document
+        val payload = document.selectFirst("#app[data-page]")?.attr("data-page")
+            ?: throw IOException("Dati della pagina non disponibili")
+        return catalogMapper.readTree(payload).path("props")
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
