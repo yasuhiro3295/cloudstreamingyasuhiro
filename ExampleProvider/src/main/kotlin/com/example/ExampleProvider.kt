@@ -16,6 +16,7 @@ import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.app
 import java.io.IOException
 import java.net.URI
+import java.net.URLEncoder
 
 class ExampleProvider : MainAPI() {
     override var mainUrl = "https://streamingcommunityz.place"
@@ -106,7 +107,19 @@ class ExampleProvider : MainAPI() {
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
+        val term = query.trim()
+        if (term.length < 2) return emptyList()
         refreshDomain()
-        return emptyList()
+        val origin = mainUrl
+        val encoded = URLEncoder.encode(term, "UTF-8")
+        val document = app.get("$origin/it/search?q=$encoded").document
+        val payload = document.selectFirst("#app[data-page]")?.attr("data-page")
+            ?: throw IOException("Ricerca non disponibile nella pagina")
+        val props = catalogMapper.readTree(payload).path("props")
+        val cdnUrl = props.path("cdn_url").asText().trimEnd('/')
+        val results = props.path("titles")
+        val titles = if (results.isArray) results else results.path("data")
+        if (!titles.isArray) throw IOException("Risultati di ricerca non disponibili")
+        return titles.mapNotNull { toCatalogCard(it, origin, cdnUrl) }.distinctBy { it.url }
     }
 }
